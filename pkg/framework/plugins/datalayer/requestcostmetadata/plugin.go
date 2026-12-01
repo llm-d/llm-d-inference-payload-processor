@@ -320,10 +320,14 @@ func (e *RequestCostMetadataExtractor) Extract(ctx context.Context, events []dls
 // token counts. Both must be present and positive; any failure returns ok=false
 // so the sample is skipped.
 //
-// Supported formats:
-//   - Google/Gemini: usageMetadata.promptTokenCount / candidatesTokenCount
+// The prompt count is every input token the request was billed for and the
+// completion count every output token, including reasoning tokens. Supported
+// formats:
+//   - Google/Gemini: usageMetadata.promptTokenCount + toolUsePromptTokenCount /
+//     candidatesTokenCount + thoughtsTokenCount
 //   - OpenAI:       usage.prompt_tokens / completion_tokens
-//   - Anthropic:    usage.input_tokens / output_tokens
+//   - Anthropic:    usage.input_tokens + cache_creation_input_tokens +
+//     cache_read_input_tokens / output_tokens
 func extractTokenCounts(p dlsrc.ResponsePayload) (prompt, completion float64, ok bool) {
 	body := p.Response.Body
 	if um, ok := body["usageMetadata"].(map[string]any); ok {
@@ -352,8 +356,10 @@ func extractOpenAI(usage map[string]any) (prompt, completion float64, ok bool) {
 	return prompt, completion, true
 }
 
+// extractAnthropic adds the cache write and read counts to input_tokens, which
+// counts only the input after the last cache breakpoint.
 func extractAnthropic(usage map[string]any) (prompt, completion float64, ok bool) {
-	prompt, ok = usage["input_tokens"].(float64)
+	prompt, ok = sumTokenCounts(usage, "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
 	if !ok || prompt <= 0 {
 		return 0, 0, false
 	}
@@ -364,16 +370,40 @@ func extractAnthropic(usage map[string]any) (prompt, completion float64, ok bool
 	return prompt, completion, true
 }
 
+// extractGoogle adds the tool-use prompt count to the prompt and the thinking
+// count to the completion; Gemini bills both but reports them apart from
+// promptTokenCount and candidatesTokenCount. Gemini omits zero counts, so a
+// response that spent its output on thinking has no candidatesTokenCount.
 func extractGoogle(usageMetadata map[string]any) (prompt, completion float64, ok bool) {
-	prompt, ok = usageMetadata["promptTokenCount"].(float64)
+	if _, has := usageMetadata["promptTokenCount"]; !has {
+		return 0, 0, false
+	}
+	prompt, ok = sumTokenCounts(usageMetadata, "promptTokenCount", "toolUsePromptTokenCount")
 	if !ok || prompt <= 0 {
 		return 0, 0, false
 	}
-	completion, ok = usageMetadata["candidatesTokenCount"].(float64)
+	completion, ok = sumTokenCounts(usageMetadata, "candidatesTokenCount", "thoughtsTokenCount")
 	if !ok || completion <= 0 {
 		return 0, 0, false
 	}
 	return prompt, completion, true
+}
+
+// sumTokenCounts adds the counts stored under keys. An absent key counts as 0;
+// ok is false when a present value is not a non-negative number.
+func sumTokenCounts(usage map[string]any, keys ...string) (total float64, ok bool) {
+	for _, k := range keys {
+		raw, has := usage[k]
+		if !has {
+			continue
+		}
+		v, isNum := raw.(float64)
+		if !isNum || v < 0 {
+			return 0, false
+		}
+		total += v
+	}
+	return total, true
 }
 
 // lookupTokenPrices fetches the *pricing.TokenPrices stored on the model's
