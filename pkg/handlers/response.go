@@ -204,7 +204,7 @@ func (s *Server) runResponseChunkProcessors(ctx context.Context, cycleState *plu
 		}
 		before := time.Now()
 		err := cp.ProcessResponseChunk(ctx, cycleState, response, isFinal)
-		metrics.RecordPluginProcessingLatency(responsePluginExtensionPoint, cp.TypedName().Type, cp.TypedName().Name, time.Since(before))
+		metrics.RecordPluginProcessingLatency(ctx, responsePluginExtensionPoint, cp.TypedName().Type, cp.TypedName().Name, time.Since(before))
 		if err != nil {
 			return err
 		}
@@ -275,7 +275,7 @@ func (s *Server) runResponseHeadersProcessors(ctx context.Context, cycleState *p
 			logger.Error(err, "Failed to execute response headers plugin", "plugin", hp.TypedName())
 			return err
 		}
-		metrics.RecordPluginProcessingLatency(responsePluginExtensionPoint, hp.TypedName().Type, hp.TypedName().Name, time.Since(before))
+		metrics.RecordPluginProcessingLatency(ctx, responsePluginExtensionPoint, hp.TypedName().Type, hp.TypedName().Name, time.Since(before))
 	}
 
 	return nil
@@ -325,7 +325,7 @@ func (s *Server) runResponsePlugin(ctx context.Context, tracer trace.Tracer, cyc
 
 	before := time.Now()
 	err := respPlugin.ProcessResponse(pluginCtx, cycleState, response)
-	metrics.RecordPluginProcessingLatency(responsePluginExtensionPoint, typedName.Type, typedName.Name, time.Since(before))
+	metrics.RecordPluginProcessingLatency(pluginCtx, responsePluginExtensionPoint, typedName.Type, typedName.Name, time.Since(before))
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())

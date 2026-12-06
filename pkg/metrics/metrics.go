@@ -17,6 +17,7 @@ limitations under the License.
 package metrics
 
 import (
+	"context"
 	"sync"
 	"time"
 
@@ -150,19 +151,22 @@ func RecordBodyFieldEmpty(fieldName string) {
 	bodyFieldEmptyCounter.WithLabelValues(fieldName).Inc()
 }
 
-// RecordPluginProcessingLatency records the processing latency for an IPP plugin.
-func RecordPluginProcessingLatency(extensionPoint, pluginType, pluginName string, duration time.Duration) {
-	pluginProcessingLatencies.WithLabelValues(extensionPoint, pluginType, pluginName).Observe(duration.Seconds())
+// RecordPluginProcessingLatency records the processing latency for an IPP plugin,
+// with the trace in ctx as an exemplar.
+func RecordPluginProcessingLatency(ctx context.Context, extensionPoint, pluginType, pluginName string, duration time.Duration) {
+	metricsutil.ObserveWithTraceExemplar(ctx, pluginProcessingLatencies.WithLabelValues(extensionPoint, pluginType, pluginName), duration.Seconds())
 }
 
-// RecordModelSelectorE2ELatency records the end-to-end latency of model selection.
-func RecordModelSelectorE2ELatency(duration time.Duration) {
-	modelSelectorE2ELatency.WithLabelValues().Observe(duration.Seconds())
+// RecordModelSelectorE2ELatency records the end-to-end latency of model selection,
+// with the trace in ctx as an exemplar.
+func RecordModelSelectorE2ELatency(ctx context.Context, duration time.Duration) {
+	metricsutil.ObserveWithTraceExemplar(ctx, modelSelectorE2ELatency.WithLabelValues(), duration.Seconds())
 }
 
-// RecordRequestTTFT records the time-to-first-token for a completed request.
-func RecordRequestTTFT(model string, duration time.Duration) {
-	requestTTFT.WithLabelValues(model).Observe(duration.Seconds())
+// RecordRequestTTFT records the time-to-first-token for a completed request,
+// with the trace in ctx as an exemplar.
+func RecordRequestTTFT(ctx context.Context, model string, duration time.Duration) {
+	metricsutil.ObserveWithTraceExemplar(ctx, requestTTFT.WithLabelValues(model), duration.Seconds())
 }
 
 // RecordModelSelectorAttempt records a model selection attempt with success or failure status.
