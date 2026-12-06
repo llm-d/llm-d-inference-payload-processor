@@ -69,7 +69,7 @@ func (s *ModelSelector) Select(ctx context.Context, request *requesthandling.Inf
 
 	selectStart := time.Now()
 	defer func() {
-		metrics.RecordModelSelectorE2ELatency(time.Since(selectStart))
+		metrics.RecordModelSelectorE2ELatency(ctx, time.Since(selectStart))
 		metrics.RecordModelSelectorAttempt(err)
 		if err != nil {
 			span.RecordError(err)

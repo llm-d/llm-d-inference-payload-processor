@@ -17,6 +17,7 @@ limitations under the License.
 package metrics
 
 import (
+	"context"
 	"os"
 	"testing"
 	"time"
@@ -60,7 +61,7 @@ func TestPluginProcessingLatency(t *testing.T) {
 	for _, scenario := range scenarios {
 		t.Run(scenario.name, func(t *testing.T) {
 			for _, latency := range scenario.latencies {
-				RecordPluginProcessingLatency(latency.extensionPoint, latency.pluginType, latency.pluginName, latency.duration)
+				RecordPluginProcessingLatency(context.Background(), latency.extensionPoint, latency.pluginType, latency.pluginName, latency.duration)
 			}
 
 			wantPluginLatencies, err := os.Open("testdata/plugin_processing_latencies_metric")

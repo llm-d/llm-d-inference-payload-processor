@@ -283,7 +283,7 @@ func (s *Server) Process(srv extProcPb.ExternalProcessor_ProcessServer) error {
 				responseBodyComplete = true
 				reqCtx.ResponseCompleteTimestamp = time.Now()
 				model, _ := reqCtx.Request.Body["model"].(string)
-				metrics.RecordRequestTTFT(model, reqCtx.ResponseFirstChunkTimestamp.Sub(reqCtx.RequestReceivedTimestamp))
+				metrics.RecordRequestTTFT(ctx, model, reqCtx.ResponseFirstChunkTimestamp.Sub(reqCtx.RequestReceivedTimestamp))
 
 				// The data layer event contract expects a parsed Response.Body.
 				if len(reqCtx.Response.Body) == 0 && len(responseBody) > 0 {

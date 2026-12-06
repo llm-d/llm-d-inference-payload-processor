@@ -19,7 +19,6 @@ package runner
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"os"
 
 	"github.com/go-logr/logr"
@@ -27,14 +26,11 @@ import (
 	"github.com/spf13/pflag"
 	"google.golang.org/grpc"
 	healthPb "google.golang.org/grpc/health/grpc_health_v1"
-	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	ctrlbuilder "sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
-	"sigs.k8s.io/controller-runtime/pkg/metrics/filters"
-	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	"github.com/llm-d/llm-d-inference-payload-processor/internal/runnable"
 	logutil "github.com/llm-d/llm-d-inference-payload-processor/pkg/common/observability/logging"
@@ -170,16 +166,7 @@ func (r *Runner) Run(ctx context.Context) error {
 	// More info:
 	// - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.19.1/pkg/metrics/server
 	// - https://book.kubebuilder.io/reference/metrics.html
-	metricsServerOptions := metricsserver.Options{
-		BindAddress: fmt.Sprintf(":%d", opts.MetricsPort),
-		FilterProvider: func() func(c *rest.Config, httpClient *http.Client) (metricsserver.Filter, error) {
-			if opts.MetricsEndpointAuth {
-				return filters.WithAuthenticationAndAuthorization
-			}
-
-			return nil
-		}(),
-	}
+	metricsServerOptions := newMetricsServerOptions(opts.MetricsPort, opts.MetricsEndpointAuth)
 	cacheOptions := cache.Options{}
 	// Apply namespace filtering only if env var is set.
 	namespace := os.Getenv("NAMESPACE")

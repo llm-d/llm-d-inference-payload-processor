@@ -198,7 +198,7 @@ func (p *ModelSelectorPipeline) runFilterPlugins(ctx context.Context, request *r
 			))
 		before := time.Now()
 		filteredModels = filter.Filter(spanCtx, cycleState, request, filteredModels)
-		metrics.RecordPluginProcessingLatency(filterExtensionPoint, typedName.Type, typedName.Name, time.Since(before))
+		metrics.RecordPluginProcessingLatency(spanCtx, filterExtensionPoint, typedName.Type, typedName.Name, time.Since(before))
 		span.SetAttributes(attribute.Int("llm_d.filter.candidates_out", len(filteredModels)))
 		span.End()
 		if debugEnabled {
@@ -253,7 +253,7 @@ func (p *ModelSelectorPipeline) runScorerPlugins(ctx context.Context, request *r
 			))
 		before := time.Now()
 		scores := scorer.Score(spanCtx, cycleState, request, models)
-		metrics.RecordPluginProcessingLatency(scorerExtensionPoint, typedName.Type, typedName.Name, time.Since(before))
+		metrics.RecordPluginProcessingLatency(spanCtx, scorerExtensionPoint, typedName.Type, typedName.Name, time.Since(before))
 		// Record one event per candidate model so a request can be drilled into
 		// to see exactly what each model scored, rather than only an aggregate.
 		for model, score := range scores {
@@ -308,7 +308,7 @@ func (p *ModelSelectorPipeline) runPickerPlugin(ctx context.Context, cycleState 
 		))
 	before := time.Now()
 	result := p.picker.Pick(spanCtx, cycleState, scoredModels)
-	metrics.RecordPluginProcessingLatency(pickerExtensionPoint, typedName.Type, typedName.Name, time.Since(before))
+	metrics.RecordPluginProcessingLatency(spanCtx, pickerExtensionPoint, typedName.Type, typedName.Name, time.Since(before))
 	span.SetAttributes(attribute.String("llm_d.picker.selected_model", result.TargetModel.GetName()))
 	span.End()
 	if debugEnabled {

@@ -191,7 +191,7 @@ func (s *Server) runRequestPlugin(ctx context.Context, tracer trace.Tracer, cycl
 
 	before := time.Now()
 	err := reqPlugin.ProcessRequest(pluginCtx, cycleState, request)
-	metrics.RecordPluginProcessingLatency(requestPluginExtensionPoint, typedName.Type, typedName.Name, time.Since(before))
+	metrics.RecordPluginProcessingLatency(pluginCtx, requestPluginExtensionPoint, typedName.Type, typedName.Name, time.Since(before))
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())

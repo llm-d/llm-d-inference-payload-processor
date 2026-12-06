@@ -35,6 +35,12 @@ Metrics are served by the controller-runtime metrics server on `--metrics-port` 
 must present Kubernetes credentials authorized to read the endpoint; set it to `false` to serve
 without authentication. See [Configuration] for how these flags are wired through the Helm chart.
 
+The endpoint negotiates its format: a scraper that asks for [OpenMetrics] gets it, as Prometheus does
+by default, and any other scraper gets the classic text format. In OpenMetrics, the buckets of
+`ipp_plugin_duration_seconds`, `ipp_model_selector_e2e_duration_seconds` and `ipp_request_ttft_seconds`
+carry the request's trace as an exemplar when the trace is sampled: `trace_id`, plus `span_id` when the
+span is IPP's own (`--tracing`). Prometheus keeps exemplars only with `--enable-feature=exemplar-storage`.
+
 ## References
 
 - [Configuration] — Metrics serving and CLI flags.
@@ -47,3 +53,4 @@ without authentication. See [Configuration] for how these flags are wired throug
 [ModelSelector]: architecture.md#model-selection
 [metrics.go]: https://github.com/llm-d/llm-d-inference-payload-processor/blob/main/pkg/metrics/metrics.go
 [Prometheus]: https://prometheus.io
+[OpenMetrics]: https://prometheus.io/docs/specs/om/open_metrics_spec/
