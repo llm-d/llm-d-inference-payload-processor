@@ -83,6 +83,13 @@ func (s *Server) HandleRequestHeaders(ctx context.Context, reqCtx *RequestContex
 
 // HandleRequestBody parses the raw body bytes into reqCtx.Request.Body and processes the request.
 func (s *Server) HandleRequestBody(ctx context.Context, reqCtx *RequestContext, requestBodyBytes []byte) ([]*eppb.ProcessingResponse, error) {
+	return s.handleRequestBody(ctx, reqCtx, requestBodyBytes, true)
+}
+
+// handleRequestBody processes the complete request body. endOfStream marks the
+// last streamed body chunk as the end of the request. it is false when request
+// trailers follow the body, because the trailers end the stream then.
+func (s *Server) handleRequestBody(ctx context.Context, reqCtx *RequestContext, requestBodyBytes []byte, endOfStream bool) ([]*eppb.ProcessingResponse, error) {
 	var ret []*eppb.ProcessingResponse
 
 	if err := json.Unmarshal(requestBodyBytes, &reqCtx.Request.Body); err != nil {
@@ -139,9 +146,9 @@ func (s *Server) HandleRequestBody(ctx context.Context, reqCtx *RequestContext, 
 		},
 	})
 	if bodyMutated {
-		ret = addStreamedBodyResponse(ret, mutatedBodyBytes)
+		ret = addStreamedBodyResponse(ret, mutatedBodyBytes, endOfStream)
 	} else {
-		ret = addStreamedBodyResponse(ret, requestBodyBytes)
+		ret = addStreamedBodyResponse(ret, requestBodyBytes, endOfStream)
 	}
 	return ret, nil
 }
@@ -201,8 +208,8 @@ func (s *Server) runRequestPlugin(ctx context.Context, tracer trace.Tracer, cycl
 	return nil
 }
 
-func addStreamedBodyResponse(responses []*eppb.ProcessingResponse, requestBodyBytes []byte) []*eppb.ProcessingResponse {
-	commonResponses := envoy.BuildChunkedBodyResponses(requestBodyBytes, true)
+func addStreamedBodyResponse(responses []*eppb.ProcessingResponse, requestBodyBytes []byte, endOfStream bool) []*eppb.ProcessingResponse {
+	commonResponses := envoy.BuildChunkedBodyResponses(requestBodyBytes, endOfStream)
 	for _, commonResp := range commonResponses {
 		responses = append(responses, &eppb.ProcessingResponse{
 			Response: &eppb.ProcessingResponse_RequestBody{
