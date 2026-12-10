@@ -250,7 +250,22 @@ func (s *Server) Process(srv extProcPb.ExternalProcessor_ProcessServer) error {
 			responses, err = s.HandleRequestBody(ctx, reqCtx, requestBody)
 			loggerVerbose.Info("processing request body complete")
 		case *extProcPb.ProcessingRequest_RequestTrailers:
-			responses, err = s.HandleRequestTrailers(v.RequestTrailers)
+			if requestBodyComplete {
+				responses, err = s.HandleRequestTrailers(v.RequestTrailers)
+				break
+			}
+			// with request trailers, envoy sends the last body chunk without
+			// EndOfStream, so the trailers end the body. process it now and reply
+			// in the order envoy requires: headers, body without EndOfStream,
+			// then trailers.
+			requestBodyComplete = true
+			responses, err = s.handleRequestBody(ctx, reqCtx, requestBody, false)
+			if err == nil {
+				var trailersResponses []*extProcPb.ProcessingResponse
+				trailersResponses, err = s.HandleRequestTrailers(v.RequestTrailers)
+				responses = append(responses, trailersResponses...)
+			}
+			loggerVerbose.Info("processing request body complete", "trailers", true)
 		case *extProcPb.ProcessingRequest_ResponseHeaders:
 			responses, err = s.HandleResponseHeaders(ctx, reqCtx, v.ResponseHeaders)
 			loggerVerbose.Info("processing response headers complete")

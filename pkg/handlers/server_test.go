@@ -579,6 +579,83 @@ func TestProcess_DuplicateEndOfStreamIgnored(t *testing.T) {
 	}
 }
 
+// TestProcess_RequestTrailersEndBody covers a request with HTTP trailers. envoy
+// then sends the last body chunk without EndOfStream and ends the request with
+// RequestTrailers, so the trailers must trigger the plugins and the replies
+// must come as headers, body without EndOfStream, then trailers.
+func TestProcess_RequestTrailersEndBody(t *testing.T) {
+	streamCtx, cancel := context.WithCancel(logutil.NewTestLoggerIntoContext(context.Background()))
+	modelToHeaderPlugin, _ := bodyfieldtoheader.NewBodyFieldToHeaderPlugin(modelField, bodyfieldtoheader.ModelHeader)
+	profiles := newTestProfiles()
+	addRequestPlugins(profiles, modelToHeaderPlugin)
+	srv := newServerForTest(profiles)
+	testListener, errChan := utils.SetupTestStreamingServer(t, streamCtx, srv)
+	process, conn := utils.GetStreamingServerClient(streamCtx, t)
+	defer conn.Close()
+	defer func() {
+		cancel()
+		<-errChan
+		testListener.Close()
+	}()
+
+	body := []byte(`{"model":"ipp-test-deepseek"}`)
+	reqs := []*extProcPb.ProcessingRequest{
+		{Request: &extProcPb.ProcessingRequest_RequestHeaders{RequestHeaders: utils.BuildEnvoyGRPCHeaders(map[string]string{
+			":method":                     "POST",
+			bodyfieldtoheader.ModelHeader: "ipp-test-llama",
+		}, true)}},
+		{Request: &extProcPb.ProcessingRequest_RequestBody{RequestBody: &extProcPb.HttpBody{Body: body[:10]}}},
+		{Request: &extProcPb.ProcessingRequest_RequestBody{RequestBody: &extProcPb.HttpBody{Body: body[10:]}}},
+		{Request: &extProcPb.ProcessingRequest_RequestTrailers{RequestTrailers: &extProcPb.HttpTrailers{}}},
+	}
+	for _, req := range reqs {
+		if err := process.Send(req); err != nil {
+			t.Fatalf("send request: %v", err)
+		}
+	}
+
+	msg, err := process.Recv()
+	if err != nil {
+		t.Fatalf("recv request headers response: %v", err)
+	}
+	headers := msg.GetRequestHeaders()
+	if headers == nil {
+		t.Fatalf("first response is not a request headers response: %v", msg)
+	}
+	var model string
+	for _, h := range headers.GetResponse().GetHeaderMutation().GetSetHeaders() {
+		if h.GetHeader().GetKey() == bodyfieldtoheader.ModelHeader {
+			model = string(h.GetHeader().GetRawValue())
+		}
+	}
+	if model != "ipp-test-deepseek" {
+		t.Errorf("%s set to %q, want the body model %q", bodyfieldtoheader.ModelHeader, model, "ipp-test-deepseek")
+	}
+
+	msg, err = process.Recv()
+	if err != nil {
+		t.Fatalf("recv request body response: %v", err)
+	}
+	streamed := msg.GetRequestBody().GetResponse().GetBodyMutation().GetStreamedResponse()
+	if streamed == nil {
+		t.Fatalf("second response is not a streamed request body response: %v", msg)
+	}
+	if string(streamed.GetBody()) != string(body) {
+		t.Errorf("streamed body = %q, want %q", streamed.GetBody(), body)
+	}
+	if streamed.GetEndOfStream() {
+		t.Errorf("streamed body has EndOfStream set, but the trailers end the request")
+	}
+
+	msg, err = process.Recv()
+	if err != nil {
+		t.Fatalf("recv request trailers response: %v", err)
+	}
+	if msg.GetRequestTrailers() == nil {
+		t.Fatalf("third response is not a request trailers response: %v", msg)
+	}
+}
+
 // captureNotifier hands the response event to the test as it is fired, so
 // assertions see Response.Body exactly as the data layer receives it.
 type captureNotifier struct {
