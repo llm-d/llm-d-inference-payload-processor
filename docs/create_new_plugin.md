@@ -461,7 +461,7 @@ Tests call the factory or constructor directly and read mutations back through t
 [Configuration]: configuration.md
 [Plugins]: plugins.md
 [`single-profile-picker`]: plugins.md#profile-picker-plugins
-[plugin-src]: https://github.com/llm-d/llm-d-inference-payload-processor/blob/main/pkg/framework/interface/plugin/plugins.go
+[plugin-src]: https://github.com/llm-d/llm-d-router/blob/main/pkg/epp/framework/interface/plugin/plugins.go
 [registry-src]: https://github.com/llm-d/llm-d-inference-payload-processor/blob/main/pkg/framework/interface/plugin/registry.go
 [handle-src]: https://github.com/llm-d/llm-d-inference-payload-processor/blob/main/pkg/framework/interface/plugin/handle.go
 [cycle-state-src]: https://github.com/llm-d/llm-d-inference-payload-processor/blob/main/pkg/framework/interface/plugin/cycle_state.go
