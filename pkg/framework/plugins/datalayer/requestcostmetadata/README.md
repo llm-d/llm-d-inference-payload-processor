@@ -12,6 +12,8 @@ It is registered as type `model-cost-extractor` and runs as a data-layer extract
 4. Adds the cost sample to a per-model t-digest (compressed distribution).
 5. Publishes a t-digest snapshot to the model's `CostDigest` attribute on the configured flush interval.
 
+The model selector records in each request's `CycleState` whether it chose the model (`model-selector/routed`): true when two or more candidate models passed its filters, false when one did, as for a request that names its model. A request marked false adds no sample: CostGuard compares models for the requests it routes, and the cost of a request whose model was fixed beforehand would skew that comparison. Requests that do not go through the model selector are recorded.
+
 ## Behavioral Intent
 
 Provides a memory-efficient (constant space per model) view of the cost distribution across requests. Enables operators to track cost trends, detect anomalies, and drive actual cost-aware model selection.

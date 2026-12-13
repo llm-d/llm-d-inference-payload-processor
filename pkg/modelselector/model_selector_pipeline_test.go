@@ -279,6 +279,57 @@ func TestPipelineRun(t *testing.T) {
 	}
 }
 
+// TestRun_MarksRoutedRequests verifies that Run records in the CycleState
+// whether it chose the model: routed when two or more models pass the filters,
+// as for an "auto" request, and not routed when one does, as for a request
+// that names its model.
+func TestRun_MarksRoutedRequests(t *testing.T) {
+	modelA := datalayer.NewModel("model-a")
+	modelB := datalayer.NewModel("model-b")
+	onlyModelA := &testFilter{
+		typedName: plugin.TypedName{Type: "test-filter", Name: "only-model-a"},
+		filterFn: func(models []datalayer.Model) []datalayer.Model {
+			var result []datalayer.Model
+			for _, m := range models {
+				if m.GetName() == "model-a" {
+					result = append(result, m)
+				}
+			}
+			return result
+		},
+	}
+
+	tests := []struct {
+		name       string
+		filter     *testFilter
+		wantRouted bool
+	}{
+		{name: "two candidates", wantRouted: true},
+		{name: "one candidate after the filters", filter: onlyModelA, wantRouted: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pipeline := NewModelSelectorPipeline().WithPicker(&testPicker{typedName: plugin.TypedName{Type: "test-picker", Name: "max-score"}})
+			if tt.filter != nil {
+				if err := pipeline.AddPlugins(tt.filter); err != nil {
+					t.Fatalf("AddPlugins(filter) failed: %v", err)
+				}
+			}
+			cycleState := plugin.NewCycleState()
+			if _, err := pipeline.Run(context.Background(), requesthandling.NewInferenceRequest(), cycleState, []datalayer.Model{modelA, modelB}); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			routed, err := plugin.ReadCycleStateKey[bool](cycleState, modelselector.RoutedCycleStateKey)
+			if err != nil {
+				t.Fatalf("read %s: %v", modelselector.RoutedCycleStateKey, err)
+			}
+			if routed != tt.wantRouted {
+				t.Errorf("routed = %t, want %t", routed, tt.wantRouted)
+			}
+		})
+	}
+}
+
 func TestScoreWeightAccumulation(t *testing.T) {
 	modelA := datalayer.NewModel("model-a")
 	modelB := datalayer.NewModel("model-b")

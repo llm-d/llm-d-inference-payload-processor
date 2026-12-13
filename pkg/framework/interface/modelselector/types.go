@@ -29,6 +29,12 @@ type ScoredModel struct {
 	Score float64
 }
 
+// RoutedCycleStateKey is the CycleState key where the model selector records
+// whether it chose the request's model: true when two or more candidate models
+// passed its filters, false when one did, as for a request that names its
+// model.
+const RoutedCycleStateKey = "model-selector/routed"
+
 // PipelineRunResult captures the pipeline run result.
 type PipelineRunResult struct {
 	TargetModel datalayer.Model

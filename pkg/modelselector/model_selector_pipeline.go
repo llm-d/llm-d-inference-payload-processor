@@ -158,6 +158,9 @@ func (p *ModelSelectorPipeline) Run(ctx context.Context, request *requesthandlin
 		// failing the ext_proc stream.
 		return nil, errcommon.Error{Code: errcommon.ResourceExhausted, Msg: "no models available after filtering"}
 	}
+	if cycleState != nil {
+		cycleState.Write(modelselector.RoutedCycleStateKey, len(models) > 1)
+	}
 
 	weightedScorePerModel := p.runScorerPlugins(ctx, request, cycleState, models)
 

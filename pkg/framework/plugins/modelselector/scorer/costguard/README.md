@@ -17,7 +17,7 @@ CostGuard treats each candidate model as an arm in a Multi-Arm Bandit problem. I
 
 ### Per-model cost rank
 
-For each model, CostGuard maintains a [t-digest](https://github.com/tdunning/t-digest) over the actual costs observed when that model served a request. The rank of a model is:
+For each model, CostGuard maintains a [t-digest](https://github.com/tdunning/t-digest) over the actual costs observed when that model served a request. Requests for which the model selector had one candidate, such as requests that name their model, are left out. The rank of a model is:
 
 $$rank = TrimmedMean(0, \alpha) + \lambda \cdot CTE(\alpha)$$
 

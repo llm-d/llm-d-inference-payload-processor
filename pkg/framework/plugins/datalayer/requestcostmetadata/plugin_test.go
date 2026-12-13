@@ -30,8 +30,14 @@ import (
 	"github.com/llm-d/llm-d-inference-payload-processor/pkg/framework/interface/datalayer/accumulator"
 	dlsrc "github.com/llm-d/llm-d-inference-payload-processor/pkg/framework/interface/datalayer/datasource"
 	"github.com/llm-d/llm-d-inference-payload-processor/pkg/framework/interface/datalayer/pricing"
+	"github.com/llm-d/llm-d-inference-payload-processor/pkg/framework/interface/modelselector"
 	"github.com/llm-d/llm-d-inference-payload-processor/pkg/framework/interface/plugin"
 	"github.com/llm-d/llm-d-inference-payload-processor/pkg/framework/interface/requesthandling"
+	"github.com/llm-d/llm-d-inference-payload-processor/pkg/framework/plugins/modelselector/filter/modelgroup"
+	"github.com/llm-d/llm-d-inference-payload-processor/pkg/framework/plugins/modelselector/picker/maxscore"
+	"github.com/llm-d/llm-d-inference-payload-processor/pkg/framework/plugins/modelselector/scorer/costguard"
+	modelselectorplugin "github.com/llm-d/llm-d-inference-payload-processor/pkg/framework/plugins/requesthandling/modelselector"
+	ms "github.com/llm-d/llm-d-inference-payload-processor/pkg/modelselector"
 )
 
 // fakeHandle implements plugin.Handle for unit tests.
@@ -345,6 +351,109 @@ func TestExtract_SkipsMissingPricing(t *testing.T) {
 	}
 	if readDigest(ds, "m1") != nil {
 		t.Error("expected no CostDigest attribute for model without pricing")
+	}
+}
+
+// TestExtract_SkipsRequestsTheSelectorDidNotRoute verifies that a response
+// adds no cost sample when the model selector handled the request with one
+// candidate, and one sample when it chose among two or more. Requests the
+// selector did not handle are recorded as before.
+func TestExtract_SkipsRequestsTheSelectorDidNotRoute(t *testing.T) {
+	selectorCycleState := func(routed bool) *plugin.CycleState {
+		cycleState := plugin.NewCycleState()
+		cycleState.Write(modelselector.RoutedCycleStateKey, routed)
+		return cycleState
+	}
+	tests := []struct {
+		name       string
+		cycleState *plugin.CycleState
+		wantCount  uint64
+	}{
+		{name: "routed by the selector", cycleState: selectorCycleState(true), wantCount: 1},
+		{name: "one candidate in the selector", cycleState: selectorCycleState(false), wantCount: 0},
+		{name: "not handled by the selector", cycleState: plugin.NewCycleState(), wantCount: 1},
+		{name: "no cycle state", cycleState: nil, wantCount: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ext, ds := newTestExtractor(t)
+			setTokenPrices(ds, "m1", 1e-6, 2e-6)
+			ev := makeResponseEvent("m1", 100, 50, false)
+			payload := ev.Payload.(dlsrc.ResponsePayload)
+			payload.CycleState = tt.cycleState
+			ev.Payload = payload
+
+			if err := ext.Extract(context.Background(), []dlsrc.Event{ev}); err != nil {
+				t.Fatalf("Extract: %v", err)
+			}
+			var got uint64
+			if cd := readDigest(ds, "m1"); cd != nil {
+				got = cd.Digest.Count()
+			}
+			if got != tt.wantCount {
+				t.Errorf("digest count = %d, want %d", got, tt.wantCount)
+			}
+		})
+	}
+}
+
+// TestExtract_RequestsThatNameTheirModelAddNoSample runs requests through the
+// model selector of the model-selection profile (model-group filter, costguard,
+// max-score picker) and feeds their responses to the extractor, as the server
+// does. "auto" requests add their cost to the digest of the model they were
+// routed to. Long requests that name model "y" add nothing, so they do not make
+// "y" look dearer when CostGuard ranks the models for "auto" requests.
+func TestExtract_RequestsThatNameTheirModelAddNoSample(t *testing.T) {
+	ctx := context.Background()
+	ext, ds := newTestExtractor(t)
+	setTokenPrices(ds, "x", 2e-6, 8e-6)
+	setTokenPrices(ds, "y", 1e-6, 4e-6)
+	pipeline := ms.NewModelSelectorPipeline().WithPicker(maxscore.NewMaxScorePicker())
+	if err := pipeline.AddPlugins(modelgroup.NewModelGroupFilter(),
+		ms.NewWeightedScorer(costguard.NewCostGuardScorer(0.1, 0.95, 1, 0.03), 1)); err != nil {
+		t.Fatalf("AddPlugins: %v", err)
+	}
+	selector := modelselectorplugin.NewModelSelectorPlugin(pipeline, ds)
+
+	send := func(model string, completionTokens float64) {
+		t.Helper()
+		req := requesthandling.NewInferenceRequest()
+		req.Body["model"] = model
+		cycleState := plugin.NewCycleState()
+		if err := selector.ProcessRequest(ctx, cycleState, req); err != nil {
+			t.Fatalf("ProcessRequest(%q): %v", model, err)
+		}
+		resp := requesthandling.NewInferenceResponse()
+		resp.Body["usage"] = map[string]any{"prompt_tokens": 500.0, "completion_tokens": completionTokens}
+		ev := dlsrc.Event{
+			Type:    dlsrc.ResponseEventType,
+			Payload: dlsrc.ResponsePayload{Request: req, Response: resp, CycleState: cycleState},
+		}
+		if err := ext.Extract(ctx, []dlsrc.Event{ev}); err != nil {
+			t.Fatalf("Extract: %v", err)
+		}
+	}
+	const autoRequests = 20
+	for range autoRequests {
+		send("auto", 200) // costs at most 0.0026 on "x"
+	}
+	for range 5 {
+		send("y", 8000) // costs 0.0325 on "y"
+	}
+
+	var samples uint64
+	for _, model := range []string{"x", "y"} {
+		cd := readDigest(ds, model)
+		if cd == nil {
+			continue
+		}
+		samples += cd.Digest.Count()
+		if highest := cd.Digest.Quantile(1); highest > 0.01 {
+			t.Errorf("digest of %q holds a cost of %g, want only the costs of short auto requests", model, highest)
+		}
+	}
+	if samples != autoRequests {
+		t.Errorf("digests hold %d samples, want %d (one per auto request)", samples, autoRequests)
 	}
 }
 

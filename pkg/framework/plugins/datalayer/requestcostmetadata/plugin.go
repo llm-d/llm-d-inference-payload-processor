@@ -36,6 +36,7 @@ import (
 	"github.com/llm-d/llm-d-inference-payload-processor/pkg/framework/interface/datalayer/accumulator"
 	dlsrc "github.com/llm-d/llm-d-inference-payload-processor/pkg/framework/interface/datalayer/datasource"
 	"github.com/llm-d/llm-d-inference-payload-processor/pkg/framework/interface/datalayer/pricing"
+	"github.com/llm-d/llm-d-inference-payload-processor/pkg/framework/interface/modelselector"
 	"github.com/llm-d/llm-d-inference-payload-processor/pkg/framework/interface/plugin"
 )
 
@@ -217,6 +218,14 @@ func (e *RequestCostMetadataExtractor) Extract(ctx context.Context, events []dls
 		if model == "" {
 			continue
 		}
+		// CostGuard ranks the candidates of the requests the model selector
+		// routes by these samples. A request whose model was fixed before the
+		// choice (named by the client, or the only candidate left by the
+		// filters) adds none.
+		if selectorDidNotRoute(p.CycleState) {
+			debugLogger.Info("model selector had one candidate, skipping cost sample", "model", model)
+			continue
+		}
 
 		// Check cache first; only lookup if not already cached
 		tp, ok := tokenPricesCache[model]
@@ -314,6 +323,18 @@ func (e *RequestCostMetadataExtractor) Extract(ctx context.Context, events []dls
 		)
 	}
 	return nil
+}
+
+// selectorDidNotRoute reports whether the model selector handled the request
+// but did not choose its model, because one candidate passed its filters
+// (modelselector.RoutedCycleStateKey is false). A request the selector did not
+// handle carries no mark.
+func selectorDidNotRoute(cycleState *plugin.CycleState) bool {
+	if cycleState == nil {
+		return false
+	}
+	routed, err := plugin.ReadCycleStateKey[bool](cycleState, modelselector.RoutedCycleStateKey)
+	return err == nil && !routed
 }
 
 // extractTokenCounts detects the response format and extracts prompt/completion
