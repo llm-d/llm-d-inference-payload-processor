@@ -133,6 +133,7 @@ func TestCounterFloorsAtZero(t *testing.T) {
 	ext, ds := newRequestMetadataTest(t)
 
 	// Response with no prior request — both counters must floor at zero.
+	ds.GetOrCreateModel("m1")
 	batch := []dlsrc.Event{makeResponseEvent("m1", 50, 100)}
 	if err := ext.Extract(context.Background(), batch); err != nil {
 		t.Fatalf("Extract failed: %v", err)
@@ -166,6 +167,24 @@ func TestRequestMetadataMultipleModels(t *testing.T) {
 	rc2 := getRequestMetadata(t, ds, "m2")
 	if rc2.Requests != 1 || rc2.Tokens != 20 {
 		t.Errorf("m2: expected {Requests:1, Tokens:20}, got %+v", rc2)
+	}
+}
+
+// A model removed from the configuration while a request for it is in flight must
+// stay removed, or model selection routes new requests to it.
+func TestResponseDoesNotRecreateRemovedModel(t *testing.T) {
+	ext, ds := newRequestMetadataTest(t)
+
+	if err := ext.Extract(context.Background(), []dlsrc.Event{makeRequestEvent("m1", 100)}); err != nil {
+		t.Fatalf("Extract failed: %v", err)
+	}
+	ds.DeleteModel("m1")
+	if err := ext.Extract(context.Background(), []dlsrc.Event{makeResponseEvent("m1", 50, 100)}); err != nil {
+		t.Fatalf("Extract failed: %v", err)
+	}
+
+	if models := ds.GetModels(datalayer.AllModelsPredicate); len(models) != 0 {
+		t.Errorf("expected removed model to stay removed, got %d model(s)", len(models))
 	}
 }
 
