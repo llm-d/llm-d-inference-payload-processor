@@ -50,7 +50,9 @@ type RequestMetadataCount struct {
 func (r RequestMetadataCount) Clone() datalayer.Cloneable { return r }
 
 // RequestMetadataExtractor tracks in-flight request counts and token sums per model.
-// It writes RequestMetadataCount to each model's RequestMetadataAttributeKey attribute.
+// It writes RequestMetadataCount to the RequestMetadataAttributeKey attribute of models.
+// A request event adds its model to the datastore if needed; a response event only
+// updates a model that is still there.
 //
 // Extract is assumed to be called from a single goroutine (the NotificationSource event loop).
 // If parallel dispatch is introduced, add a sync.Mutex around counters and the DataStore write.
@@ -82,6 +84,7 @@ func (e *RequestMetadataExtractor) WithName(name string) *RequestMetadataExtract
 
 func (e *RequestMetadataExtractor) Extract(_ context.Context, events []dlsrc.Event) error {
 	updated := map[string]RequestMetadataCount{}
+	requested := map[string]bool{}
 
 	for _, ev := range events {
 		switch ev.Type {
@@ -100,6 +103,7 @@ func (e *RequestMetadataExtractor) Extract(_ context.Context, events []dlsrc.Eve
 			c.Tokens += int64(maxTokens)
 			e.counters[model] = c
 			updated[model] = c
+			requested[model] = true
 
 		case dlsrc.ResponseEventType:
 			p, ok := ev.Payload.(dlsrc.ResponsePayload)
@@ -120,7 +124,15 @@ func (e *RequestMetadataExtractor) Extract(_ context.Context, events []dlsrc.Eve
 	}
 
 	for model, c := range updated {
-		e.ds.GetOrCreateModel(model).GetAttributes().Put(RequestMetadataAttributeKey, c)
+		// Only a new request may add a model. A response that arrives after model
+		// config removed the model must not restore it.
+		if requested[model] {
+			e.ds.GetOrCreateModel(model).GetAttributes().Put(RequestMetadataAttributeKey, c)
+			continue
+		}
+		for _, m := range e.ds.GetModels(func(m datalayer.Model) bool { return m.GetName() == model }) {
+			m.GetAttributes().Put(RequestMetadataAttributeKey, c)
+		}
 	}
 	return nil
 }
