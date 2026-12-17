@@ -19,6 +19,7 @@ package requestcostmetadata
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"testing"
 	"time"
 
@@ -462,6 +463,117 @@ func TestExtract_GoogleFormat(t *testing.T) {
 	got := cd.Digest.Quantile(0.5)
 	if diff := got - wantCost; diff < -1e-10 || diff > 1e-10 {
 		t.Errorf("Quantile(0.5) = %f, want %f", got, wantCost)
+	}
+}
+
+// makeUsageEvent builds a ResponseEventType event whose response body carries
+// usage under key ("usage" or "usageMetadata") exactly as given.
+func makeUsageEvent(model, key string, usage map[string]any) dlsrc.Event {
+	req := requesthandling.NewInferenceRequest()
+	req.Body["model"] = model
+	resp := requesthandling.NewInferenceResponse()
+	resp.Body[key] = usage
+	return dlsrc.Event{
+		Type:    dlsrc.ResponseEventType,
+		Payload: dlsrc.ResponsePayload{Request: req, Response: resp},
+	}
+}
+
+// TestExtract_BilledTokenCounts verifies that the cost covers every billed
+// token: Gemini thinking and tool-use prompt tokens, and Anthropic cache
+// write and read tokens, which the providers report outside the main counts.
+func TestExtract_BilledTokenCounts(t *testing.T) {
+	const priceIn, priceOut = 1e-6, 4e-6
+	tests := []struct {
+		name       string
+		key        string
+		usage      map[string]any
+		prompt     float64
+		completion float64
+	}{
+		{
+			name: "gemini thinking and tool use",
+			key:  "usageMetadata",
+			usage: map[string]any{
+				"promptTokenCount": 200.0, "toolUsePromptTokenCount": 50.0,
+				"candidatesTokenCount": 100.0, "thoughtsTokenCount": 400.0, "totalTokenCount": 750.0,
+			},
+			prompt: 250, completion: 500,
+		},
+		{
+			// Gemini omits zero counts: all output went to thinking.
+			name: "gemini thinking only",
+			key:  "usageMetadata",
+			usage: map[string]any{
+				"promptTokenCount": 200.0, "thoughtsTokenCount": 300.0, "totalTokenCount": 500.0,
+			},
+			prompt: 200, completion: 300,
+		},
+		{
+			name: "anthropic cache write and read",
+			key:  "usage",
+			usage: map[string]any{
+				"input_tokens": 10.0, "cache_creation_input_tokens": 1000.0,
+				"cache_read_input_tokens": 5000.0, "output_tokens": 50.0,
+			},
+			prompt: 6010, completion: 50,
+		},
+		{
+			name: "anthropic full cache hit",
+			key:  "usage",
+			usage: map[string]any{
+				"input_tokens": 0.0, "cache_read_input_tokens": 3000.0, "output_tokens": 20.0,
+			},
+			prompt: 3000, completion: 20,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ext, ds := newTestExtractor(t)
+			setTokenPrices(ds, "m", priceIn, priceOut)
+			if err := ext.Extract(context.Background(), []dlsrc.Event{makeUsageEvent("m", tc.key, tc.usage)}); err != nil {
+				t.Fatalf("Extract: %v", err)
+			}
+			cd := readDigest(ds, "m")
+			if cd == nil {
+				t.Fatal("expected CostDigest attribute to be present")
+			}
+			if cd.Digest.Count() != 1 {
+				t.Fatalf("digest count = %d, want 1", cd.Digest.Count())
+			}
+			wantCost := tc.prompt*priceIn + tc.completion*priceOut
+			if got := cd.Digest.Quantile(0.5); math.Abs(got-wantCost) > 1e-10 {
+				t.Errorf("cost = %g, want %g", got, wantCost)
+			}
+		})
+	}
+}
+
+// TestExtract_RejectsMalformedBilledTokenCounts verifies that a present but
+// non-numeric or negative additional count skips the sample.
+func TestExtract_RejectsMalformedBilledTokenCounts(t *testing.T) {
+	tests := []struct {
+		name  string
+		key   string
+		usage map[string]any
+	}{
+		{"gemini string thoughts", "usageMetadata", map[string]any{"promptTokenCount": 10.0, "candidatesTokenCount": 5.0, "thoughtsTokenCount": "7"}},
+		{"gemini negative tool use", "usageMetadata", map[string]any{"promptTokenCount": 10.0, "toolUsePromptTokenCount": -1.0, "candidatesTokenCount": 5.0}},
+		{"gemini no output", "usageMetadata", map[string]any{"promptTokenCount": 10.0}},
+		{"anthropic string cache read", "usage", map[string]any{"input_tokens": 10.0, "cache_read_input_tokens": "x", "output_tokens": 5.0}},
+		{"anthropic no input", "usage", map[string]any{"input_tokens": 0.0, "output_tokens": 5.0}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ext, ds := newTestExtractor(t)
+			setTokenPrices(ds, "m", 1e-6, 1e-6)
+			if err := ext.Extract(context.Background(), []dlsrc.Event{makeUsageEvent("m", tc.key, tc.usage)}); err != nil {
+				t.Fatalf("Extract: %v", err)
+			}
+			if readDigest(ds, "m") != nil {
+				t.Errorf("expected no CostDigest attribute")
+			}
+		})
 	}
 }
 
