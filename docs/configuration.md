@@ -396,6 +396,7 @@ The logger also accepts the standard controller-runtime `--zap-*` flags (`--zap-
 | `OTEL_TRACES_EXPORTER` | Helm (tracing) | Traces exporter (the chart sets `otlp`). |
 | `OTEL_TRACES_SAMPLER` | Helm (tracing) | Sampler type (e.g. `parentbased_traceidratio`). |
 | `OTEL_TRACES_SAMPLER_ARG` | Helm (tracing) | Sampler argument (e.g. `0.1`). |
+| `OTEL_TRACES_ENABLED_SCOPES` | `payloadProcessor.env` | Comma-separated instrumentation scopes to trace, as in llm-d-router. Unset traces every scope. The scopes are `llm-d-ipp/pkg/handlers` (request handling) and `llm-d-ipp/pkg/modelselector` (model selection, with one span per plugin). Names match exactly. Spans of other scopes are dropped, and their children attach to the nearest enabled ancestor. |
 | `OTEL_RESOURCE_ATTRIBUTES` | Helm (tracing) | Resource attributes attached to traces (namespace, node, pod). |
 
 > [!NOTE]

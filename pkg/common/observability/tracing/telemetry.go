@@ -21,6 +21,8 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
+	"sync/atomic"
 
 	"github.com/go-logr/logr"
 	"go.opentelemetry.io/otel"
@@ -32,6 +34,7 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
 	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/llm-d/llm-d-inference-payload-processor/pkg/common/observability/logging"
 	"github.com/llm-d/llm-d-inference-payload-processor/version"
@@ -44,10 +47,17 @@ const instrumentationName = "llm-d-inference-payload-processor"
 // Tracer returns a tracer for the given instrumentation scope, defaulting to
 // "llm-d-inference-payload-processor". The build version and commit SHA are
 // attached so every span in a trace carries consistent scope metadata.
+//
+// A scope that OTEL_TRACES_ENABLED_SCOPES leaves out gets a no-op tracer. Its spans
+// record nothing and carry the parent's span context, so spans from enabled scopes
+// still nest under their nearest enabled ancestor.
 func Tracer(scope ...string) trace.Tracer {
 	name := instrumentationName
 	if len(scope) > 0 && scope[0] != "" {
 		name = scope[0]
+	}
+	if !scopeEnabled(name) {
+		return noop.Tracer{}
 	}
 	return otel.Tracer(
 		name,
@@ -56,6 +66,34 @@ func Tracer(scope ...string) trace.Tracer {
 			attribute.String("commit-sha", version.CommitSHA),
 		),
 	)
+}
+
+// enabledScopes holds the scopes InitTracing parsed from OTEL_TRACES_ENABLED_SCOPES.
+// nil enables every scope.
+var enabledScopes atomic.Pointer[map[string]struct{}]
+
+func scopeEnabled(name string) bool {
+	allowed := enabledScopes.Load()
+	if allowed == nil {
+		return true
+	}
+	_, ok := (*allowed)[name]
+	return ok
+}
+
+// parseEnabledScopes returns the set of non-empty, trimmed entries in a
+// comma-separated list, or nil when there are none.
+func parseEnabledScopes(v string) *map[string]struct{} {
+	scopes := map[string]struct{}{}
+	for _, entry := range strings.Split(v, ",") {
+		if entry = strings.TrimSpace(entry); entry != "" {
+			scopes[entry] = struct{}{}
+		}
+	}
+	if len(scopes) == 0 {
+		return nil
+	}
+	return &scopes
 }
 
 type errorHandler struct {
@@ -69,6 +107,8 @@ func (h *errorHandler) Handle(err error) {
 func InitTracing(ctx context.Context, logger logr.Logger, defaultServiceName string) error {
 	logger = logger.WithName("trace")
 	loggerWrap := &errorHandler{logger: logger}
+
+	enabledScopes.Store(parseEnabledScopes(os.Getenv("OTEL_TRACES_ENABLED_SCOPES")))
 
 	_, ok := os.LookupEnv("OTEL_SERVICE_NAME")
 	if !ok {
