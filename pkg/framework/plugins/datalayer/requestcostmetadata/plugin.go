@@ -199,7 +199,7 @@ func (e *RequestCostMetadataExtractor) Extract(ctx context.Context, events []dls
 			continue
 		}
 		p, ok := ev.Payload.(dlsrc.ResponsePayload)
-		if !ok {
+		if !ok || p.Response == nil || len(p.Response.Body) == 0 {
 			continue
 		}
 		// Distinguish "model field absent" from "model field present but
