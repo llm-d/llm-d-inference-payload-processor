@@ -49,6 +49,13 @@ type RequestMetadataCount struct {
 
 func (r RequestMetadataCount) Clone() datalayer.Cloneable { return r }
 
+// Keep the model for the lifetime of its in-flight requests. A response can
+// arrive after a config reload has removed it from the datastore.
+type modelCounter struct {
+	RequestMetadataCount
+	model datalayer.Model
+}
+
 // RequestMetadataExtractor tracks in-flight request counts and token sums per model.
 // It writes RequestMetadataCount to each model's RequestMetadataAttributeKey attribute.
 //
@@ -57,14 +64,14 @@ func (r RequestMetadataCount) Clone() datalayer.Cloneable { return r }
 type RequestMetadataExtractor struct {
 	typedName plugin.TypedName
 	ds        datalayer.Datastore
-	counters  map[string]RequestMetadataCount
+	counters  map[string]modelCounter
 }
 
 func NewRequestMetadataExtractor(ds datalayer.Datastore) *RequestMetadataExtractor {
 	return &RequestMetadataExtractor{
 		typedName: plugin.TypedName{Type: PluginType, Name: PluginType},
 		ds:        ds,
-		counters:  make(map[string]RequestMetadataCount),
+		counters:  make(map[string]modelCounter),
 	}
 }
 
@@ -77,7 +84,7 @@ func (e *RequestMetadataExtractor) WithName(name string) *RequestMetadataExtract
 }
 
 func (e *RequestMetadataExtractor) Extract(_ context.Context, events []dlsrc.Event) error {
-	updated := map[string]RequestMetadataCount{}
+	updated := map[string]modelCounter{}
 
 	for _, ev := range events {
 		switch ev.Type {
@@ -92,6 +99,7 @@ func (e *RequestMetadataExtractor) Extract(_ context.Context, events []dlsrc.Eve
 			}
 			maxTokens, _ := p.Request.Body["max_tokens"].(float64)
 			c := e.counters[model]
+			c.model = e.ds.GetOrCreateModel(model)
 			c.Requests++
 			c.Tokens += int64(maxTokens)
 			e.counters[model] = c
@@ -116,7 +124,18 @@ func (e *RequestMetadataExtractor) Extract(_ context.Context, events []dlsrc.Eve
 	}
 
 	for model, c := range updated {
-		e.ds.GetOrCreateModel(model).GetAttributes().Put(RequestMetadataAttributeKey, c)
+		if c.Requests == 0 {
+			delete(e.counters, model)
+		}
+		if c.model == nil {
+			// An unpaired response can clear counters only on an existing model.
+			matches := e.ds.GetModels(func(m datalayer.Model) bool { return m.GetName() == model })
+			if len(matches) == 0 {
+				continue
+			}
+			c.model = matches[0]
+		}
+		c.model.GetAttributes().Put(RequestMetadataAttributeKey, c.RequestMetadataCount)
 	}
 	return nil
 }

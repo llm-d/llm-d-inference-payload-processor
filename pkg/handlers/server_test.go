@@ -21,6 +21,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
@@ -40,6 +42,8 @@ import (
 	"github.com/llm-d/llm-d-inference-payload-processor/pkg/datalayer"
 	"github.com/llm-d/llm-d-inference-payload-processor/pkg/datastore/inmemory"
 	datalayerinterface "github.com/llm-d/llm-d-inference-payload-processor/pkg/framework/interface/datalayer"
+	"github.com/llm-d/llm-d-inference-payload-processor/pkg/framework/plugins/datalayer/modelconfigcollector"
+	"github.com/llm-d/llm-d-inference-payload-processor/pkg/framework/plugins/datalayer/requestcostmetadata"
 	requestmetadata "github.com/llm-d/llm-d-inference-payload-processor/pkg/framework/plugins/datalayer/requestmetadata"
 
 	envoytest "github.com/llm-d/llm-d-inference-payload-processor/pkg/common/envoy/test"
@@ -899,5 +903,54 @@ func TestProcessReleasesInflightRequests(t *testing.T) {
 				t.Fatalf("inflight counts = %+v, want zero", count)
 			}
 		})
+	}
+}
+
+func TestProcessEarlyEOFDoesNotRestoreRemovedModel(t *testing.T) {
+	ctx := context.Background()
+	stream := &lifecycleStream{
+		ctx: ctx, recvErr: io.EOF,
+		requests: []*extProcPb.ProcessingRequest{
+			{Request: &extProcPb.ProcessingRequest_RequestHeaders{RequestHeaders: &extProcPb.HttpHeaders{}}},
+			{Request: &extProcPb.ProcessingRequest_RequestBody{RequestBody: &extProcPb.HttpBody{Body: []byte(`{"model":"removed","max_tokens":32}`), EndOfStream: true}}},
+		},
+	}
+	notifier := datalayer.NewFakeProcessor()
+	if err := newServerForTest(newTestProfiles()).WithEventNotifier(notifier).Process(stream); err != nil {
+		t.Fatal(err)
+	}
+	events := notifier.GetEvents()
+	if len(events) != 2 {
+		t.Fatalf("expected request and response, got %d events", len(events))
+	}
+
+	ds := inmemory.NewDatastore()
+	path := filepath.Join(t.TempDir(), "models.json")
+	reload := func(config string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(config), 0600); err != nil {
+			t.Fatal(err)
+		}
+		source := modelconfigcollector.NewModelConfigDataSource("test", path, ds)
+		if err := source.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		source.Stop()
+	}
+	reload(`{"models":[{"name":"removed"},{"name":"retained"}]}`)
+	requests := requestmetadata.NewRequestMetadataExtractor(ds)
+	if err := requests.Extract(ctx, events[:1]); err != nil {
+		t.Fatal(err)
+	}
+	// The processor dispatches one event at a time. The config can change between them.
+	reload(`{"models":[{"name":"retained"}]}`)
+	costs := requestcostmetadata.NewRequestCostMetadataExtractor(ds, 200, 0, 0)
+	for _, ext := range []datasource.Extractor{requests, costs} {
+		if err := ext.Extract(ctx, events[1:]); err != nil {
+			t.Fatal(err)
+		}
+		if models := ds.GetModels(datalayerinterface.AllModelsPredicate); len(models) != 1 || models[0].GetName() != "retained" {
+			t.Fatalf("%v restored a removed model after EOF: %v", ext.TypedName(), models)
+		}
 	}
 }

@@ -131,6 +131,7 @@ func TestResponseDecrementsCounter(t *testing.T) {
 
 func TestCounterFloorsAtZero(t *testing.T) {
 	ext, ds := newRequestMetadataTest(t)
+	ds.GetOrCreateModel("m1")
 
 	// Response with no prior request — both counters must floor at zero.
 	batch := []dlsrc.Event{makeResponseEvent("m1", 50, 100)}
