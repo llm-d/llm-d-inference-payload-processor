@@ -1,0 +1,4 @@
+file_format: definition_manifest/2.0
+name: llm_d
+description: Custom trace attributes emitted by llm-d-inference-payload-processor.
+schema_url: https://llm-d.ai/semconv/payload-processor/0.1.0

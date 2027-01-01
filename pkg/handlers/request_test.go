@@ -28,6 +28,7 @@ import (
 	extProcPb "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
 	"github.com/google/go-cmp/cmp"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
 	otelcodes "go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
@@ -764,6 +765,44 @@ func TestRunRequestPlugins_Spans(t *testing.T) {
 	}
 	if errored != 1 {
 		t.Errorf("expected exactly 1 plugin span with error status, got %d", errored)
+	}
+}
+
+// TestPluginSpanAttributes pins the attribute names on request and response
+// plugin spans.
+func TestPluginSpanAttributes(t *testing.T) {
+	recorder := tracetest.NewSpanRecorder()
+	origTP := otel.GetTracerProvider()
+	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder)))
+	t.Cleanup(func() { otel.SetTracerProvider(origTP) })
+
+	s := &Server{}
+	reqPlugin := &fakeRequestPlugin{name: "req", mutateFn: func(context.Context, *requesthandling.InferenceRequest) error { return nil }}
+	if err := s.runRequestPlugins(context.Background(), plugin.NewCycleState(), requesthandling.NewInferenceRequest(),
+		[]requesthandling.RequestProcessor{reqPlugin}); err != nil {
+		t.Fatalf("runRequestPlugins: %v", err)
+	}
+	respPlugin := &fakeResponsePlugin{name: "resp", mutateFn: func(context.Context, *plugin.CycleState, *requesthandling.InferenceResponse) error { return nil }}
+	if err := s.runResponsePlugins(context.Background(), plugin.NewCycleState(), requesthandling.NewInferenceResponse(),
+		[]requesthandling.ResponseProcessor{respPlugin}); err != nil {
+		t.Fatalf("runResponsePlugins: %v", err)
+	}
+
+	for span, want := range map[string][]attribute.KeyValue{
+		"plugin.req/fake": {
+			attribute.String("llm_d.plugin.extension_point", "request"),
+			attribute.String("llm_d.plugin.type", "fake"),
+			attribute.String("llm_d.plugin.name", "req"),
+		},
+		"plugin.resp/fake": {
+			attribute.String("llm_d.plugin.extension_point", "response"),
+			attribute.String("llm_d.plugin.type", "fake"),
+			attribute.String("llm_d.plugin.name", "resp"),
+		},
+	} {
+		if diff := cmp.Diff(want, findSpan(t, recorder.Ended(), span).Attributes(), cmp.AllowUnexported(attribute.Value{})); diff != "" {
+			t.Errorf("%s attributes (-want +got):\n%s", span, diff)
+		}
 	}
 }
 

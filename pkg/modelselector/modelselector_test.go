@@ -18,7 +18,13 @@ package modelselector
 
 import (
 	"context"
+	"reflect"
 	"testing"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"github.com/llm-d/llm-d-inference-payload-processor/pkg/framework/interface/datalayer"
 	"github.com/llm-d/llm-d-inference-payload-processor/pkg/framework/interface/plugin"
@@ -158,5 +164,76 @@ func TestSelectWithFilterAndScorer(t *testing.T) {
 	}
 	if picker.callCount != 1 {
 		t.Errorf("expected picker called once, got %d", picker.callCount)
+	}
+}
+
+// TestSelect_SpanAttributes pins the emitted attribute names and types. The
+// names are literals so that a registry change cannot rename them unnoticed.
+func TestSelect_SpanAttributes(t *testing.T) {
+	recorder := tracetest.NewSpanRecorder()
+	origTP := otel.GetTracerProvider()
+	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder)))
+	t.Cleanup(func() { otel.SetTracerProvider(origTP) })
+
+	pipeline := NewModelSelectorPipeline()
+	if err := pipeline.AddPlugins(
+		&testFilter{
+			typedName: plugin.TypedName{Type: "test-filter", Name: "f"},
+			filterFn:  func(models []datalayer.Model) []datalayer.Model { return models[:1] },
+		},
+		NewWeightedScorer(&testScorer{typedName: plugin.TypedName{Type: "test-scorer", Name: "s"}}, 2),
+		&testPicker{typedName: plugin.TypedName{Type: "test-picker", Name: "p"}},
+	); err != nil {
+		t.Fatalf("AddPlugins: %v", err)
+	}
+	request := requesthandling.NewInferenceRequest()
+	request.Body["model"] = "model-b"
+
+	models := []datalayer.Model{datalayer.NewModel("model-a"), datalayer.NewModel("model-b")}
+	if _, err := NewModelSelector(pipeline).Select(context.Background(), request, plugin.NewCycleState(), models); err != nil {
+		t.Fatalf("Select: %v", err)
+	}
+
+	want := map[string][]attribute.KeyValue{
+		"model_selector": {
+			attribute.Int("llm_d.model_selector.candidate_count", 2),
+			attribute.String("llm_d.model_selector.requested_model", "model-b"),
+			attribute.String("llm_d.model_selector.selected_model", "model-a"),
+		},
+		"plugin.f/test-filter": {
+			attribute.String("llm_d.plugin.extension_point", "ModelSelectorFilter"),
+			attribute.String("llm_d.plugin.type", "test-filter"),
+			attribute.String("llm_d.plugin.name", "f"),
+			attribute.Int("llm_d.filter.candidates_in", 2),
+			attribute.Int("llm_d.filter.candidates_out", 1),
+		},
+		"plugin.s/test-scorer": {
+			attribute.String("llm_d.plugin.extension_point", "ModelSelectorScorer"),
+			attribute.String("llm_d.plugin.type", "test-scorer"),
+			attribute.String("llm_d.plugin.name", "s"),
+			attribute.Int("llm_d.scorer.candidate_count", 1),
+			attribute.Float64("llm_d.scorer.weight", 2),
+		},
+		"plugin.test-picker": {
+			attribute.String("llm_d.plugin.extension_point", "ModelSelectorPicker"),
+			attribute.String("llm_d.plugin.type", "test-picker"),
+			attribute.String("llm_d.plugin.name", "p"),
+			attribute.Int("llm_d.picker.candidate_count", 1),
+			attribute.String("llm_d.picker.selected_model", "model-a"),
+		},
+	}
+	for name, attrs := range want {
+		if got := findSpanByName(t, recorder.Ended(), name).Attributes(); !reflect.DeepEqual(got, attrs) {
+			t.Errorf("%s attributes = %v, want %v", name, got, attrs)
+		}
+	}
+
+	events := findSpanByName(t, recorder.Ended(), "plugin.s/test-scorer").Events()
+	wantScore := []attribute.KeyValue{
+		attribute.String("llm_d.scorer.target", "model-a"),
+		attribute.Float64("llm_d.scorer.score", 0.5),
+	}
+	if len(events) != 1 || !reflect.DeepEqual(events[0].Attributes, wantScore) {
+		t.Errorf("score events = %v, want one with %v", events, wantScore)
 	}
 }

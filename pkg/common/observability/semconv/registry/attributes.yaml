@@ -1,0 +1,96 @@
+groups:
+  - id: registry.llm_d
+    type: attribute_group
+    brief: Custom payload processor trace attributes.
+    attributes:
+      - id: llm_d.filter.candidates_in
+        type: int
+        brief: "Models passed to the filter."
+        stability: development
+        annotations:
+          go.name: LLMDFilterCandidatesIn
+      - id: llm_d.filter.candidates_out
+        type: int
+        brief: "Models left after the filter."
+        stability: development
+        annotations:
+          go.name: LLMDFilterCandidatesOut
+      - id: llm_d.model_selector.candidate_count
+        type: int
+        brief: "Candidate models at the start of model selection."
+        stability: development
+        annotations:
+          go.name: LLMDModelSelectorCandidateCount
+      - id: llm_d.model_selector.requested_model
+        type: string
+        brief: "The model named in the request body. Absent if the request names none."
+        stability: development
+        examples: ["llama-3-8b"]
+        annotations:
+          go.name: LLMDModelSelectorRequestedModel
+      - id: llm_d.model_selector.selected_model
+        type: string
+        brief: "The model chosen for the request. Absent if selection fails."
+        stability: development
+        examples: ["llama-3-70b"]
+        annotations:
+          go.name: LLMDModelSelectorSelectedModel
+      - id: llm_d.picker.candidate_count
+        type: int
+        brief: "Scored models passed to the picker."
+        stability: development
+        annotations:
+          go.name: LLMDPickerCandidateCount
+      - id: llm_d.picker.selected_model
+        type: string
+        brief: "The model returned by the picker."
+        stability: development
+        examples: ["llama-3-70b"]
+        annotations:
+          go.name: LLMDPickerSelectedModel
+      - id: llm_d.plugin.extension_point
+        type: string
+        brief: "The extension point the plugin ran at."
+        stability: development
+        examples: ["request"]
+        annotations:
+          go.name: LLMDPluginExtensionPoint
+      - id: llm_d.plugin.name
+        type: string
+        brief: "The configured plugin instance name."
+        stability: development
+        examples: ["model-selector"]
+        annotations:
+          go.name: LLMDPluginName
+      - id: llm_d.plugin.type
+        type: string
+        brief: "The plugin type."
+        stability: development
+        examples: ["model-selector"]
+        annotations:
+          go.name: LLMDPluginType
+      - id: llm_d.scorer.candidate_count
+        type: int
+        brief: "Models passed to the scorer."
+        stability: development
+        annotations:
+          go.name: LLMDScorerCandidateCount
+      - id: llm_d.scorer.score
+        type: double
+        brief: "The raw score for one model, before clamping and weighting. Set on the score event."
+        stability: development
+        annotations:
+          go.name: LLMDScorerScore
+      - id: llm_d.scorer.target
+        type: string
+        brief: "The scored model. Set on the score event."
+        stability: development
+        examples: ["llama-3-70b"]
+        annotations:
+          go.name: LLMDScorerTarget
+      - id: llm_d.scorer.weight
+        type: double
+        brief: "The configured scorer weight."
+        stability: development
+        annotations:
+          go.name: LLMDScorerWeight
