@@ -70,6 +70,14 @@ fmt: ## Format Go code
 vet: ## Run go vet
 	go vet ./...
 
+.PHONY: update-telemetry
+update-telemetry: ## Generate trace attribute helpers and docs from the registry
+	./hack/telemetry.sh update
+
+.PHONY: verify-telemetry
+verify-telemetry: ## Check that generated telemetry matches the registry
+	./hack/telemetry.sh verify
+
 .PHONY: tidy
 tidy: ## Run go mod tidy
 	go mod tidy

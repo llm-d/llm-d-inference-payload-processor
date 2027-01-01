@@ -49,6 +49,7 @@ Helm chart provisions the provider-specific integration automatically:
 | [Plugins](docs/plugins.md) | Reference for all in-tree plugins and how the pipeline composes them. |
 | [Creating a Plugin](docs/create_new_plugin.md) | Tutorial for writing and registering a custom plugin. |
 | [Metrics](docs/metrics.md) | Prometheus metrics exposed by IPP. |
+| [Trace Attributes](docs/telemetry.md) | Custom `llm_d.*` attributes set on IPP spans. |
 | [Helm Chart](config/charts/payload-processor/README.md) | Chart install reference and values table. |
 | [ModelSelector Proposal](docs/proposals/043-model-selection-framework/README.md) | Design of the model-selection framework. |
 

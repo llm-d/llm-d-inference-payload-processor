@@ -22,12 +22,12 @@ import (
 	"strings"
 	"time"
 
-	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	errcommon "github.com/llm-d/llm-d-inference-payload-processor/pkg/common/error"
 	logutil "github.com/llm-d/llm-d-inference-payload-processor/pkg/common/observability/logging"
+	"github.com/llm-d/llm-d-inference-payload-processor/pkg/common/observability/semconv"
 	"github.com/llm-d/llm-d-inference-payload-processor/pkg/common/observability/tracing"
 	"github.com/llm-d/llm-d-inference-payload-processor/pkg/framework/interface/datalayer"
 	"github.com/llm-d/llm-d-inference-payload-processor/pkg/framework/interface/modelselector"
@@ -191,15 +191,15 @@ func (p *ModelSelectorPipeline) runFilterPlugins(ctx context.Context, request *r
 		spanCtx, span := tracer.Start(ctx, "plugin."+typedName.String(),
 			trace.WithSpanKind(trace.SpanKindInternal),
 			trace.WithAttributes(
-				attribute.String("llm_d.plugin.extension_point", filterExtensionPoint),
-				attribute.String("llm_d.plugin.type", typedName.Type),
-				attribute.String("llm_d.plugin.name", typedName.Name),
-				attribute.Int("llm_d.filter.candidates_in", len(filteredModels)),
+				semconv.LLMDPluginExtensionPoint(filterExtensionPoint),
+				semconv.LLMDPluginType(typedName.Type),
+				semconv.LLMDPluginName(typedName.Name),
+				semconv.LLMDFilterCandidatesIn(len(filteredModels)),
 			))
 		before := time.Now()
 		filteredModels = filter.Filter(spanCtx, cycleState, request, filteredModels)
 		metrics.RecordPluginProcessingLatency(filterExtensionPoint, typedName.Type, typedName.Name, time.Since(before))
-		span.SetAttributes(attribute.Int("llm_d.filter.candidates_out", len(filteredModels)))
+		span.SetAttributes(semconv.LLMDFilterCandidatesOut(len(filteredModels)))
 		span.End()
 		if debugEnabled {
 			debugLogger.Info("Completed running filter plugin", "plugin", typedName, "remainingModels", len(filteredModels))
@@ -245,11 +245,11 @@ func (p *ModelSelectorPipeline) runScorerPlugins(ctx context.Context, request *r
 		spanCtx, span := tracer.Start(ctx, "plugin."+typedName.String(),
 			trace.WithSpanKind(trace.SpanKindInternal),
 			trace.WithAttributes(
-				attribute.String("llm_d.plugin.extension_point", scorerExtensionPoint),
-				attribute.String("llm_d.plugin.type", typedName.Type),
-				attribute.String("llm_d.plugin.name", typedName.Name),
-				attribute.Int("llm_d.scorer.candidate_count", len(models)),
-				attribute.Float64("llm_d.scorer.weight", scorer.Weight()),
+				semconv.LLMDPluginExtensionPoint(scorerExtensionPoint),
+				semconv.LLMDPluginType(typedName.Type),
+				semconv.LLMDPluginName(typedName.Name),
+				semconv.LLMDScorerCandidateCount(len(models)),
+				semconv.LLMDScorerWeight(scorer.Weight()),
 			))
 		before := time.Now()
 		scores := scorer.Score(spanCtx, cycleState, request, models)
@@ -258,8 +258,8 @@ func (p *ModelSelectorPipeline) runScorerPlugins(ctx context.Context, request *r
 		// to see exactly what each model scored, rather than only an aggregate.
 		for model, score := range scores {
 			span.AddEvent("score", trace.WithAttributes(
-				attribute.String("llm_d.scorer.target", model.GetName()),
-				attribute.Float64("llm_d.scorer.score", score),
+				semconv.LLMDScorerTarget(model.GetName()),
+				semconv.LLMDScorerScore(score),
 			))
 		}
 		span.End()
@@ -301,15 +301,15 @@ func (p *ModelSelectorPipeline) runPickerPlugin(ctx context.Context, cycleState 
 	spanCtx, span := tracing.Tracer(modelSelectorTracerScope).Start(ctx, "plugin."+typedName.Type,
 		trace.WithSpanKind(trace.SpanKindInternal),
 		trace.WithAttributes(
-			attribute.String("llm_d.plugin.extension_point", pickerExtensionPoint),
-			attribute.String("llm_d.plugin.type", typedName.Type),
-			attribute.String("llm_d.plugin.name", typedName.Name),
-			attribute.Int("llm_d.picker.candidate_count", len(scoredModels)),
+			semconv.LLMDPluginExtensionPoint(pickerExtensionPoint),
+			semconv.LLMDPluginType(typedName.Type),
+			semconv.LLMDPluginName(typedName.Name),
+			semconv.LLMDPickerCandidateCount(len(scoredModels)),
 		))
 	before := time.Now()
 	result := p.picker.Pick(spanCtx, cycleState, scoredModels)
 	metrics.RecordPluginProcessingLatency(pickerExtensionPoint, typedName.Type, typedName.Name, time.Since(before))
-	span.SetAttributes(attribute.String("llm_d.picker.selected_model", result.TargetModel.GetName()))
+	span.SetAttributes(semconv.LLMDPickerSelectedModel(result.TargetModel.GetName()))
 	span.End()
 	if debugEnabled {
 		debugLogger.Info("Completed running picker plugin", "plugin", typedName, "result", result)

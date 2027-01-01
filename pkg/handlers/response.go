@@ -25,13 +25,13 @@ import (
 	"time"
 
 	eppb "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
-	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	envoy "github.com/llm-d/llm-d-inference-payload-processor/pkg/common/envoy"
 	logutil "github.com/llm-d/llm-d-inference-payload-processor/pkg/common/observability/logging"
+	"github.com/llm-d/llm-d-inference-payload-processor/pkg/common/observability/semconv"
 	"github.com/llm-d/llm-d-inference-payload-processor/pkg/common/observability/tracing"
 	"github.com/llm-d/llm-d-inference-payload-processor/pkg/framework/interface/plugin"
 	"github.com/llm-d/llm-d-inference-payload-processor/pkg/framework/interface/requesthandling"
@@ -317,9 +317,9 @@ func (s *Server) runResponsePlugin(ctx context.Context, tracer trace.Tracer, cyc
 	pluginCtx, span := tracer.Start(ctx, "plugin."+typedName.String(),
 		trace.WithSpanKind(trace.SpanKindInternal),
 		trace.WithAttributes(
-			attribute.String("llm_d.plugin.extension_point", responsePluginExtensionPoint),
-			attribute.String("llm_d.plugin.type", typedName.Type),
-			attribute.String("llm_d.plugin.name", typedName.Name),
+			semconv.LLMDPluginExtensionPoint(responsePluginExtensionPoint),
+			semconv.LLMDPluginType(typedName.Type),
+			semconv.LLMDPluginName(typedName.Name),
 		))
 	defer span.End()
 
